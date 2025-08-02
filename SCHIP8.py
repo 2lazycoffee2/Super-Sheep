@@ -24,9 +24,8 @@ monitor = disp.Display()
 beep = ga.mixer.Sound('sound/beep.wav')
 beep_channel = ga.mixer.Channel(0)
 
-running = True 
 
-while running :
+while coreprocess.running ==True  :
 
     events = ga.event.get()
     input0.update(events)
@@ -41,7 +40,6 @@ while running :
     else:
         beep_channel.stop()
     monitor.Draw_pixel(coreprocess.Win_buffer)
-    ga.time.Clock().tick(-1)
     
 ga.quit()
     

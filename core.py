@@ -11,6 +11,7 @@ class CPU:
             """
             Constructeur de la classe CPU
             """
+            self.running = True
             self.rom = rom_file
 
             self.PC = 0x200
@@ -31,7 +32,7 @@ class CPU:
 
             self.width = self.CHIP_Width
             self.height = self.CHIP_Height
-
+            self.High_res = False # permet de savoir si l'on est en haute ou basse résolution 
             self.Win_buffer = [[0 for _ in range(self.CHIP_Width)] for _ in range(self.CHIP_Height)]
 
             self.delay_timer = 0 # variable de delai de temps.
@@ -92,9 +93,9 @@ class CPU:
             Nug4 = (Instruction & 0x000F)
             # Un exemple pour bien comprendre : supposons que l'on attrape l'instruction 0xABCD : 
 
-            X = Nug2   #A
-            Y = Nug3   #B   
-            N = Nug4   #C
+            X = Nug2   #B
+            Y = Nug3   #C   
+            N = Nug4   #D
             NN = Instruction & 0x00FF#(Nug3 << 4 | Nug4) #CD
             NNN = Instruction & 0x0FFF#(Nug2 << 4 | Nug3) << 4 | Nug4 # BCD
 
@@ -111,19 +112,37 @@ class CPU:
             la class display qui s'occupe du reste.
             """
             self.VX[0xF] = 0                                    # Carry flag mis à 0.
-
-            for line in range(N):                               # pour N lignes
-                Sprite_Byte = self.memory[self.Index + line]    # Stockage du sprite 
-                for colone in range(8):                         # Pour 8 bits
-
-                    px = (Sprite_Byte >> (7 - colone)) & 1      # On isole le pixel du spryte
-                    x_pos = (self.VX[X] + colone) % 64          # attribution de la position x.
-                    y_pos = (self.VX[Y] + line) % 32            # attribution de la position y.
             
-                    if px ==1 :                                 # On map le buffer.
-                        if self.Win_buffer[y_pos][x_pos] == 1 : 
-                            self.VX[0xF] = 1
-                        self.Win_buffer[y_pos][x_pos] ^=1                   # On Xor les coordonnées afin d'éviter les dépassements dans le buffer.  
+            if self.High_res == 1 and N == 0:
+                for j in range(16):
+                    high_sprite_hex1 = self.memory[self.Index + j*2]
+                    low_sprite_hex2 = self.memory[self.Index + j*2 +1]
+                    sprite = (high_sprite_hex1 << 8) | low_sprite_hex2
+                
+                    for i in range(16):
+                        bit = (sprite >> (15 - i)) & 1 
+                        x_hex_pos = (self.VX[X] + i) % 128
+                        y_hex_pos = (self.VX[Y] + j) % 64
+
+                        if bit == 1:
+                            if self.Win_buffer[y_hex_pos][x_hex_pos] == 1 : 
+                                self.VX[0xF] = 1
+                            self.Win_buffer[y_hex_pos][x_hex_pos]^=1 
+
+                        
+            else : 
+                for line in range(N):                               # pour N lignes
+                    Sprite_Byte = self.memory[self.Index + line]    # Stockage du sprite 
+                    for colone in range(8):                         # Pour 8 bits
+
+                        px = (Sprite_Byte >> (7 - colone)) & 1      # On isole le pixel du spryte
+                        x_pos = (self.VX[X] + colone) % 64          # attribution de la position x.
+                        y_pos = (self.VX[Y] + line) % 32            # attribution de la position y.
+
+                        if px ==1 :                                 # On map le buffer.
+                            if self.Win_buffer[y_pos][x_pos] == 1 : 
+                                self.VX[0xF] = 1
+                            self.Win_buffer[y_pos][x_pos] ^=1                   # On Xor les coordonnées afin d'éviter les dépassements dans le buffer.  
                 
             return self.Win_buffer
         
@@ -133,7 +152,7 @@ class CPU:
             en remettant tout les coefficients 
             de la matrice à zéro.
             """
-            self.Win_buffer = [[0 for _ in range(64)] for _ in range(32)] # Remise des coefficients à 0. Rafraichissement de l'écran.
+            self.Win_buffer = [[0 for _ in range(self.width)] for _ in range(self.height)] # Remise des coefficients à 0. Rafraichissement de l'écran.
             return self.Win_buffer
 
         def pipeline(self):
@@ -150,6 +169,7 @@ class CPU:
                 self.PC += 2
             
             elif Instruction == 0x00ff : #00FF
+                self.High_res = True
                 self.width = self.SCHIP_Width
                 self.height = self.SCHIP_Height
 
@@ -157,29 +177,40 @@ class CPU:
                 self.PC+=2
 
             elif Instruction == 0x00fe : #00FE
+                self.High_res = False
                 self.width = self.CHIP_Width
                 self.height = self.CHIP_Height
                 self.Win_buffer = [[0 for _ in range(self.width)] for _ in range(self.height)]
                 self.PC+=2
 
-            elif Instruction == 0x00c:  #000 
-                self.PC+=2 
+            elif Instruction & 0xFFF0 == 0x00C0:  # 00CN : Scroll N lignes vers le bas
+                for y in range(self.height - 1, -1, -1):
+                    for x in range(self.width):
+                        if y - N >= 0:
+                            self.Win_buffer[y][x] = self.Win_buffer[y - N][x]
+                        else:
+                            self.Win_buffer[y][x] = 0
+                self.PC += 2
 
+            elif Instruction == 0x00fd :
+                self.running = False
+                self.PC+=2
             elif Instruction == 0x00fb: #00FB scroller à droite 
                 for y in range(self.height):
-                    for x in range(self.width):
+                    for x in range(self.width - 1, 3, -1):
                         self.Win_buffer[y][x] = self.Win_buffer[y][x - 4]
-                for x in range(3):
-                    self.Win_buffer[y][x] = 0
+                    for x in range(4):
+                        self.Win_buffer[y][x] = 0
                 self.PC+=2 
 
             elif Instruction == 0x00fc:  #OOFC scroller à gauche
                 for y in range(self.height):
-                    for x in range(self.width):
+                    for x in range(self.width - 4):
                         self.Win_buffer[y][x] = self.Win_buffer[y][x + 4]
-                for x in range(3): # nettoyage de ce qui avait avant 
-                    self.Win_buffer[y][x] = 0
+                    for x in range(self.width - 4, self.width): # nettoyage de ce qui avait avant 
+                        self.Win_buffer[y][x] = 0
                 self.PC+=2 
+
             elif Instruction == 0x00ee: #00EE
                 #depop la pile, retour à l'adresse contenue dans la stack 
                 self.PC = self.stack.pop()
